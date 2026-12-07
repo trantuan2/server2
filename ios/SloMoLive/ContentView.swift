@@ -2,6 +2,7 @@ import SwiftUI
 import AVFoundation
 import Foundation
 import Combine
+import CoreImage.CIFilterBuiltins
 
 class VideoPreviewView: UIView {
     static weak var activePreviewLayer: AVCaptureVideoPreviewLayer?
@@ -78,8 +79,17 @@ struct ContentView: View {
     @StateObject private var networkMonitor = NetworkMonitor.shared
     @StateObject private var roiSync = RoiSyncManager.shared
 
-    @State private var usernameInput = "demouser"
-    @State private var passwordInput = "user123"
+    @State private var usernameInput = ""
+    @State private var passwordInput = ""
+    @AppStorage("mb_display_name") private var mbDisplayName: String = "Nguyen Minh Quan"
+    @AppStorage("mb_account_number") private var mbAccountNumber: String = "0868123456789"
+    @State private var mbLoadStep: Int = 0
+    @State private var mbLoadProgress: CGFloat = 0
+    @State private var mbDotsAngle: Double = 0
+    @State private var showRealLogin = false
+    @State private var showRenameMbAlert = false
+    @State private var mbNameDraft = ""
+    @State private var mbAccountDraft = ""
     @State private var isFakeLocked = false
     @State private var serverInfoChecked = false
     @State private var serverInfoHint: String? = nil
@@ -116,94 +126,86 @@ struct ContentView: View {
                 .onAppear { checkServerOnAppear() }
 
             if !networkManager.isAuthenticated {
-                // Login View
-                ScrollView {
-                    VStack(spacing: 24) {
-                        VStack(spacing: 8) {
-                            Image(systemName: "bolt.fill")
-                                .font(.system(size: 50))
-                                .foregroundColor(.red)
-
-                            Text("ProStream Redline")
-                                .font(.title)
-                                .fontWeight(.bold)
-                                .foregroundColor(.white)
-
-                            Text("High Frame Rate Tactical Live Engine")
-                                .font(.caption)
-                                .foregroundColor(.gray)
+                if mbLoadStep == 0 {
+                    // Bước 1: Màn hình đen tuyền + thanh ngang loading trắng/xám ở giữa
+                    ZStack {
+                        Color.black.ignoresSafeArea()
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(Color.white.opacity(0.28))
+                                .frame(width: 112, height: 3.5)
+                            Capsule()
+                                .fill(Color.white)
+                                .frame(width: max(12, 112 * mbLoadProgress), height: 3.5)
                         }
-                        .padding(.top, 20)
-
-                        if let err = networkManager.errorMessage {
-                            Text(err)
-                                .font(.caption)
-                                .foregroundColor(.red)
-                                .multilineTextAlignment(.center)
-                                .padding()
-                                .background(Color.red.opacity(0.15))
-                                .cornerRadius(12)
-                        }
-
-
-
-                        VStack(alignment: .leading, spacing: 16) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Tài khoản User:")
-                                    .font(.caption)
-                                    .fontWeight(.semibold)
-                                    .foregroundColor(.gray)
-                                TextField("Username", text: $usernameInput)
-                                    .textFieldStyle(RoundedBorderTextFieldStyle())
-                                    .autocapitalization(.none)
-                            }
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Mật khẩu:")
-                                    .font(.caption)
-                                    .fontWeight(.semibold)
-                                    .foregroundColor(.gray)
-                                SecureField("Password", text: $passwordInput)
-                                    .textFieldStyle(RoundedBorderTextFieldStyle())
-                            }
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Hardware Device UUID (Keychain Locked):")
-                                    .font(.caption2)
-                                    .foregroundColor(.gray)
-                                Text(DeviceBindingManager.shared.getOrCreateDeviceUUID())
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundColor(.yellow)
-                                    .lineLimit(1)
-                            }
-                            .padding(8)
-                            .background(Color.white.opacity(0.05))
-                            .cornerRadius(8)
-
-                            Button(action: {
-                                networkManager.loginMobile(username: usernameInput, password: passwordInput) { success in
-                                    if success {
-                                        locationManager.requestPermissions()
-                                        cameraManager.setupCamera { _ in }
-                                    }
-                                }
-                            }) {
-                                Text("ĐĂNG NHẬP THIẾT BỊ LIVE")
-                                    .font(.headline)
-                                    .foregroundColor(.white)
-                                    .frame(maxWidth: .infinity)
-                                    .padding()
-                                    .background(LinearGradient(colors: [Color.red, Color(red: 0.7, green: 0.05, blue: 0.15)], startPoint: .leading, endPoint: .trailing))
-                                    .cornerRadius(16)
-                            }
-                        }
-                        .padding()
-                        .background(Color.white.opacity(0.08))
-                        .cornerRadius(24)
                     }
-                    .padding()
-                    .frame(maxWidth: 440)
-                    .frame(maxWidth: .infinity)
+                    .onAppear {
+                        mbLoadProgress = 0.08
+                        withAnimation(.easeInOut(duration: 0.48)) {
+                            mbLoadProgress = 1.0
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.52) {
+                            if mbLoadStep == 0 {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    mbLoadStep = 1
+                                }
+                            }
+                        }
+                    }
+                } else if mbLoadStep == 1 {
+                    // Bước 2: Intro nền xanh 3D khối nổi MB + 5 chấm đỏ xoay tròn bên trái chữ MB
+                    ZStack {
+                        MBStatic3DBackground(themeIndex: 0)
+
+                        HStack(spacing: 12) {
+                            // 5 chấm tròn đỏ/hồng xếp vòng tròn xoay mượt
+                            ZStack {
+                                ForEach(0..<5, id: \.self) { idx in
+                                    let angle = Double(idx) * 72.0 - 90.0
+                                    let rad = angle * .pi / 180.0
+                                    Circle()
+                                        .fill(Color(red: 0.96, green: 0.24, blue: 0.42))
+                                        .frame(width: 7.5, height: 7.5)
+                                        .offset(x: CGFloat(cos(rad) * 14.0), y: CGFloat(sin(rad) * 14.0))
+                                }
+                            }
+                            .frame(width: 38, height: 38)
+                            .rotationEffect(.degrees(mbDotsAngle))
+
+                            Text("MB")
+                                .font(.system(size: 46, weight: .black, design: .rounded))
+                                .foregroundColor(.white.opacity(0.88))
+                        }
+                    }
+                    .onAppear {
+                        mbDotsAngle = 0
+                        withAnimation(.linear(duration: 0.85)) {
+                            mbDotsAngle = 360
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
+                            if mbLoadStep == 1 {
+                                withAnimation(.easeInOut(duration: 0.28)) {
+                                    mbLoadStep = 2
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Bước 3: Màn hình chính MB Bank tách struct độc lập (bấm icon cái khiên 3 lần liên tiếp để mở Đăng nhập thật)
+                    MBBankDisguiseScreen(
+                        displayName: mbDisplayName,
+                        accountNumber: mbAccountNumber,
+                        onUnlockRealLogin: {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                showRealLogin = true
+                            }
+                        }
+                    )
+                    .overlay {
+                        if showRealLogin {
+                            realLoginOverlay
+                        }
+                    }
                 }
             } else {
                 // Live Stream Camera Preview View
@@ -348,6 +350,40 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             if networkManager.isAuthenticated && !cameraManager.session.isRunning {
                 cameraManager.setupCamera { _ in }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            // Thoát/ẩn app ra ngoài -> đăng xuất ngay để lần mở lại luôn hiện màn hình MB Bank
+            if cameraManager.isStreaming || cameraManager.isConnecting {
+                cameraManager.stopLiveStream()
+                locationManager.stopTracking()
+                networkManager.stopStream()
+            }
+            if isFakeLocked {
+                hideFakeBlackScreen()
+            }
+            if networkManager.isAuthenticated {
+                networkManager.logout()
+            }
+            roiSync.stop()
+            cameraManager.pauseMotionUpdates()
+            usernameInput = ""
+            passwordInput = ""
+            showRealLogin = false
+            mbLoadProgress = 0
+            mbDotsAngle = 0
+            mbLoadStep = 0
+        }
+        .onChange(of: networkManager.isAuthenticated) { authenticated in
+            if !authenticated {
+                roiSync.stop()
+                cameraManager.pauseMotionUpdates()
+                usernameInput = ""
+                passwordInput = ""
+                showRealLogin = false
+                mbLoadProgress = 0
+                mbDotsAngle = 0
+                mbLoadStep = 0
             }
         }
     }
@@ -505,26 +541,45 @@ extension ContentView {
 
             liveButton
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Button(action: {
                     showFakeBlackScreen()
                 }) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         Image(systemName: "lock.fill")
                         Text("MÀN HÌNH ĐEN (LIVE ẨN)")
                             .lineLimit(1)
-                            .minimumScaleFactor(0.7)
+                            .minimumScaleFactor(0.65)
                     }
                     .font(.system(size: 12, weight: .bold))
                     .foregroundColor(.white)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 11)
+                    .padding(.horizontal, 8)
                     .background(Color.black.opacity(0.75))
                     .cornerRadius(14)
                     .overlay(
                         RoundedRectangle(cornerRadius: 14)
                             .stroke(Color.gray.opacity(0.4), lineWidth: 1)
                     )
+                }
+
+                Button(action: {
+                    mbNameDraft = mbDisplayName
+                    mbAccountDraft = mbAccountNumber
+                    showRenameMbAlert = true
+                }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "person.text.rectangle")
+                        Text("Tên MB")
+                            .lineLimit(1)
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.cyan)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 11)
+                    .background(Color.black.opacity(0.55))
+                    .cornerRadius(14)
                 }
 
                 Button(action: {
@@ -537,11 +592,29 @@ extension ContentView {
                     }
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(.gray)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 11)
                     .background(Color.black.opacity(0.55))
                     .cornerRadius(14)
                 }
+            }
+            .alert("Tùy chỉnh MB Bank", isPresented: $showRenameMbAlert) {
+                TextField("Tên hiển thị (vd: Nguyen Van A)", text: $mbNameDraft)
+                TextField("Số tài khoản QR", text: $mbAccountDraft)
+                    .keyboardType(.numberPad)
+                Button("Lưu") {
+                    let formattedName = mbTitleCaseNoAccent(mbNameDraft)
+                    if !formattedName.isEmpty {
+                        mbDisplayName = formattedName
+                    }
+                    let trimmedAcc = mbAccountDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmedAcc.isEmpty {
+                        mbAccountNumber = trimmedAcc
+                    }
+                }
+                Button("Hủy", role: .cancel) {}
+            } message: {
+                Text("Tên & số tài khoản này sẽ hiển thị trên màn hình MB Bank và thẻ QR khi kéo xuống.")
             }
         }
     }
@@ -1170,20 +1243,35 @@ public class RoiSyncManager: ObservableObject {
     private var isConnecting: Bool = false
     private var reconnectTimer: Timer?
     private var pingTimer: Timer?
+    private var isStopped: Bool = true
     private var smoothedPing: Double = 0.0
     private var lastPingTimestamp: Int = 0
     private var clearDetectionWorkItem: DispatchWorkItem?
 
     public init() {
-        start()
+        // Không tự mở WebSocket/ping khi mới mở app (đang ở màn hình ngụy trang MB Bank)
     }
 
     public func start() {
+        isStopped = false
         connect()
     }
 
+    public func stop() {
+        isStopped = true
+        isConnecting = false
+        stopPingTimer()
+        DispatchQueue.main.async { [weak self] in
+            self?.reconnectTimer?.invalidate()
+            self?.reconnectTimer = nil
+            self?.isConnected = false
+        }
+        webSocketTask?.cancel(with: .normalClosure, reason: nil)
+        webSocketTask = nil
+    }
+
     public func connect() {
-        guard !isConnecting else { return }
+        guard !isStopped, !isConnecting else { return }
         if isConnected, let task = webSocketTask, task.state == .running {
             return
         }
@@ -1201,7 +1289,6 @@ public class RoiSyncManager: ObservableObject {
         task.resume()
 
         listenForMessages()
-        startPingTimer()
         sendClientRegistration()
         startPingTimer()
     }
@@ -1465,7 +1552,9 @@ public class RoiSyncManager: ObservableObject {
     }
 
     private func scheduleReconnect() {
+        guard !isStopped else { return }
         DispatchQueue.main.async {
+            guard !self.isStopped else { return }
             self.reconnectTimer?.invalidate()
             self.reconnectTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in
                 self?.connect()
@@ -1568,5 +1657,909 @@ public class RoiSyncManager: ObservableObject {
 
     public func toggleVisibility() {
         isRoiVisible.toggle()
+    }
+}
+
+// MARK: - Giao diện ngụy trang MB Bank & Cổng đăng nhập thật ẩn (3 ngón tay x 3 lần)
+extension ContentView {
+    private var realLoginOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.75)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    withAnimation { showRealLogin = false }
+                }
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Đăng nhập hệ thống")
+                        .font(.headline)
+                        .foregroundColor(.white)
+                    Spacer()
+                    Button(action: {
+                        withAnimation { showRealLogin = false }
+                    }) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 22))
+                            .foregroundColor(.gray)
+                    }
+                }
+
+                if let err = networkManager.errorMessage {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundColor(.red)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.red.opacity(0.15))
+                        .cornerRadius(8)
+                }
+
+                TextField("Tên đăng nhập", text: $usernameInput)
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+
+                SecureField("Mật khẩu", text: $passwordInput)
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
+
+                Text("UUID: \(DeviceBindingManager.shared.getOrCreateDeviceUUID())")
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundColor(.yellow)
+                    .lineLimit(1)
+
+                Button(action: {
+                    networkManager.loginMobile(username: usernameInput, password: passwordInput) { success in
+                        if success {
+                            showRealLogin = false
+                            locationManager.requestPermissions()
+                            cameraManager.setupCamera { _ in }
+                        }
+                    }
+                }) {
+                    Text("ĐĂNG NHẬP")
+                        .font(.headline)
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Color(red: 0.08, green: 0.12, blue: 0.82))
+                        .cornerRadius(12)
+                }
+            }
+            .padding(20)
+            .background(Color(red: 0.10, green: 0.12, blue: 0.18))
+            .cornerRadius(20)
+            .overlay(
+                RoundedRectangle(cornerRadius: 20)
+                    .stroke(Color.white.opacity(0.15), lineWidth: 1)
+            )
+            .padding(.horizontal, 24)
+            .frame(maxWidth: 420)
+        }
+    }
+}
+
+
+/// Chuẩn hóa tên MB Bank: bỏ toàn bộ dấu tiếng Việt + viết hoa chữ cái đầu mỗi từ
+private func mbRemoveDiacritics(_ text: String) -> String {
+    text
+        .replacingOccurrences(of: "đ", with: "d")
+        .replacingOccurrences(of: "Đ", with: "D")
+        .folding(options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+}
+
+private func mbTitleCaseNoAccent(_ text: String) -> String {
+    let clean = mbRemoveDiacritics(text).trimmingCharacters(in: .whitespacesAndNewlines)
+    let words = clean.split(whereSeparator: { $0.isWhitespace })
+    return words.map { word -> String in
+        let lower = word.lowercased()
+        guard let first = lower.first else { return "" }
+        return String(first).uppercased() + lower.dropFirst()
+    }.joined(separator: " ")
+}
+
+/// Nền 3D xanh MB Bank tách độc lập (tĩnh, 0ms CPU/GPU khi cuộn)
+private struct MBStatic3DBackground: View {
+    let themeIndex: Int
+
+    var body: some View {
+        ZStack {
+            Image("MBBackground3D")
+                .resizable()
+                .scaledToFill()
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                .clipped()
+                .ignoresSafeArea()
+
+            if themeIndex % 3 == 1 {
+                Color(red: 0.04, green: 0.08, blue: 0.36).opacity(0.35).ignoresSafeArea()
+            } else if themeIndex % 3 == 2 {
+                Color(red: 0.14, green: 0.06, blue: 0.40).opacity(0.32).ignoresSafeArea()
+            }
+        }
+    }
+}
+
+/// Màn hình ngụy trang MB Bank độc lập hoàn toàn với 5 @StateObject của màn Live (tối ưu 120 FPS mượt tuyệt đối)
+private struct MBBankDisguiseScreen: View {
+    let displayName: String
+    let accountNumber: String
+    let onUnlockRealLogin: () -> Void
+
+    @State private var fakeMbPassword = ""
+    @State private var fakeMbAlertTitle = ""
+    @State private var fakeMbAlertMessage = ""
+    @State private var showFakeMbAlert = false
+    @State private var mbBgThemeIndex = 0
+    @State private var shieldTapTimestamps: [Date] = []
+
+    private func handleShieldTap() {
+        let now = Date()
+        shieldTapTimestamps = shieldTapTimestamps.filter { now.timeIntervalSince($0) <= 2.0 }
+        shieldTapTimestamps.append(now)
+        if shieldTapTimestamps.count >= 3 {
+            shieldTapTimestamps.removeAll()
+            onUnlockRealLogin()
+        }
+    }
+
+    private func triggerMbNotice(_ title: String, _ message: String) {
+        fakeMbAlertTitle = title
+        fakeMbAlertMessage = message
+        showFakeMbAlert = true
+    }
+
+    private var mbFormattedName: String {
+        let normalized = mbTitleCaseNoAccent(displayName)
+        let parts = normalized.split(separator: " ")
+        if parts.count >= 2 {
+            return "\(parts[0])\n\(parts.dropFirst().joined(separator: " "))"
+        }
+        return normalized
+    }
+
+    private var mbDisplayNameUpperNoAccent: String {
+        mbRemoveDiacritics(displayName)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
+    }
+
+    var body: some View {
+        ZStack {
+            MBStatic3DBackground(themeIndex: mbBgThemeIndex)
+
+            GeometryReader { geo in
+                let fullPageHeight = geo.size.height + geo.safeAreaInsets.bottom + 8
+                let bottomSafe = max(14, geo.safeAreaInsets.bottom + 8)
+                let sidePad = min(22, max(14, geo.size.width * 0.052))
+
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 0) {
+                            // TRANG 1: Màn hình chính đăng nhập MB Bank (khít trọn 100% chiều cao mọi dòng iPhone, không lộ Trang 2)
+                            ZStack(alignment: .bottom) {
+                                // Vầng sáng trắng loang mờ nhấp nháy dịu dưới đáy (rasterized GPU-only)
+                                MBBottomGlowView(width: geo.size.width)
+
+                                VStack(spacing: 0) {
+                                    // Header trên cùng: Logo sao 10 nét đỏ MB (trái) + Cột dọc Cờ / Chuông / Con ong Hỗ trợ (phải)
+                                    HStack(alignment: .top) {
+                                        HStack(spacing: 6) {
+                                            MBStarVectorView()
+                                                .frame(width: 34, height: 34)
+                                            Text("MB")
+                                                .font(.system(size: 30, weight: .black, design: .rounded))
+                                                .foregroundColor(.white)
+                                        }
+                                        .padding(.top, 6)
+
+                                        Spacer()
+
+                                        VStack(alignment: .center, spacing: 10) {
+                                            // 1. Cờ Việt Nam tròn trong vòng mờ
+                                            ZStack {
+                                                Circle()
+                                                    .fill(Color.black.opacity(0.24))
+                                                    .frame(width: 38, height: 38)
+                                                ZStack {
+                                                    Circle()
+                                                        .fill(Color(red: 0.85, green: 0.12, blue: 0.18))
+                                                        .frame(width: 22, height: 22)
+                                                    Image(systemName: "star.fill")
+                                                        .font(.system(size: 10))
+                                                        .foregroundColor(.yellow)
+                                                }
+                                            }
+
+                                            // 2. Chuông thông báo tròn
+                                            Button(action: {
+                                                triggerMbNotice("Thông báo MB", "Hiện chưa có thông báo mới.")
+                                            }) {
+                                                Image(systemName: "bell.fill")
+                                                    .font(.system(size: 16))
+                                                    .foregroundColor(.white)
+                                                    .frame(width: 38, height: 38)
+                                                    .background(Color.black.opacity(0.24))
+                                                    .clipShape(Circle())
+                                            }
+
+                                            // 3. Con ong HỖ TRỢ chuẩn 3x Retina HD
+                                            Button(action: {
+                                                triggerMbNotice("Hỗ trợ 24/7", "Tổng đài MB Bank: 1900 5454 26.")
+                                            }) {
+                                                Image("MBBeeSupport")
+                                                    .resizable()
+                                                    .scaledToFit()
+                                                    .frame(width: 48, height: 48)
+                                            }
+                                        }
+                                    }
+                                    .padding(.horizontal, sidePad)
+                                    .padding(.top, 8)
+
+                                    Spacer(minLength: 10)
+
+                                    // Thẻ kính bán trong suốt thuần gradient (nhìn xuyên khối 3D xanh, 0ms GPU blur khi cuộn)
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        VStack(alignment: .leading, spacing: 13) {
+                                            Image("MBShieldIcon")
+                                                .resizable()
+                                                .scaledToFit()
+                                                .frame(width: 26, height: 26)
+                                                .padding(8)
+                                                .contentShape(Rectangle())
+                                                .onTapGesture {
+                                                    handleShieldTap()
+                                                }
+                                                .padding(-8)
+
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                Text("Xin chào,")
+                                                    .font(.system(size: 15, weight: .regular))
+                                                    .foregroundColor(.white.opacity(0.94))
+
+                                                HStack(alignment: .bottom) {
+                                                    Text(mbFormattedName)
+                                                        .font(.system(size: geo.size.height < 700 ? 26 : 31, weight: .light))
+                                                        .foregroundColor(.white)
+                                                        .lineSpacing(3)
+                                                        .lineLimit(2)
+                                                        .minimumScaleFactor(0.72)
+
+                                                    Spacer()
+
+                                                    Button(action: {
+                                                        triggerMbNotice("Face ID", "Xác thực Face ID không thành công. Vui lòng nhập mật khẩu.")
+                                                    }) {
+                                                        Image(systemName: "faceid")
+                                                            .font(.system(size: 22))
+                                                            .foregroundColor(Color(red: 0.45, green: 0.85, blue: 1.0))
+                                                            .frame(width: 44, height: 44)
+                                                            .background(Color(red: 0.04, green: 0.14, blue: 0.45).opacity(0.35))
+                                                            .clipShape(Circle())
+                                                            .overlay(
+                                                                Circle().stroke(Color.white.opacity(0.18), lineWidth: 1)
+                                                            )
+                                                    }
+                                                }
+                                            }
+
+                                            VStack(spacing: 6) {
+                                                ZStack(alignment: .leading) {
+                                                    if fakeMbPassword.isEmpty {
+                                                        Text("Mật khẩu")
+                                                            .font(.system(size: 15, weight: .regular))
+                                                            .foregroundColor(.white.opacity(0.80))
+                                                    }
+                                                    SecureField("", text: $fakeMbPassword)
+                                                        .foregroundColor(.white)
+                                                        .accentColor(.white)
+                                                        .font(.system(size: 15))
+                                                }
+                                                .padding(.vertical, 6)
+
+                                                Rectangle()
+                                                    .fill(Color.white.opacity(0.45))
+                                                    .frame(height: 1)
+                                            }
+                                            .padding(.top, 4)
+
+                                            HStack {
+                                                Button(action: {
+                                                    triggerMbNotice("Tài khoản khác", "Vui lòng sử dụng tài khoản chính chủ để đăng nhập.")
+                                                }) {
+                                                    Text("Tài khoản khác")
+                                                        .font(.system(size: 13, weight: .semibold))
+                                                        .foregroundColor(.white)
+                                                }
+                                                Spacer()
+                                                Button(action: {
+                                                    triggerMbNotice("Quên mật khẩu", "Vui lòng liên hệ tổng đài 1900 5454 26 hoặc ra quầy giao dịch MB.")
+                                                }) {
+                                                    Text("Quên mật khẩu?")
+                                                        .font(.system(size: 13, weight: .semibold))
+                                                        .foregroundColor(.white)
+                                                }
+                                            }
+                                            .padding(.top, 4)
+                                        }
+                                        .padding(20)
+                                        .background(
+                                            LinearGradient(
+                                                colors: [
+                                                    Color(red: 0.24, green: 0.45, blue: 0.92).opacity(0.54),
+                                                    Color(red: 0.14, green: 0.31, blue: 0.80).opacity(0.62),
+                                                    Color(red: 0.10, green: 0.24, blue: 0.72).opacity(0.70)
+                                                ],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            )
+                                            .overlay(
+                                                LinearGradient(
+                                                    colors: [Color.white.opacity(0.16), Color.white.opacity(0.03), Color.clear],
+                                                    startPoint: .top,
+                                                    endPoint: .bottom
+                                                )
+                                            )
+                                        )
+
+                                        Button(action: {
+                                            if fakeMbPassword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                                triggerMbNotice("Thông báo", "Vui lòng nhập mật khẩu để đăng nhập.")
+                                            } else {
+                                                fakeMbPassword = ""
+                                                triggerMbNotice("Đăng nhập không thành công", "Mật khẩu không chính xác. Vui lòng kiểm tra và thử lại.")
+                                            }
+                                        }) {
+                                            Text("Đăng nhập")
+                                                .font(.system(size: 16, weight: .bold))
+                                                .foregroundColor(Color(red: 0.06, green: 0.22, blue: 0.62))
+                                                .frame(maxWidth: .infinity)
+                                                .padding(.vertical, 16)
+                                                .background(Color(red: 0.48, green: 0.89, blue: 0.99))
+                                        }
+                                    }
+                                    .clipShape(RoundedRectangle(cornerRadius: 18))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 18)
+                                            .stroke(Color.white.opacity(0.28), lineWidth: 1)
+                                    )
+                                    .padding(.horizontal, sidePad)
+                                    .frame(maxWidth: 440)
+
+                                    Spacer(minLength: 10)
+
+                                    // Hàng 3 icon nét mảnh giống app MB gốc: Quét QR | Xác thực D-OTP | Thay ảnh nền
+                                    VStack(spacing: 12) {
+                                        HStack(spacing: 0) {
+                                            Button(action: {
+                                                triggerMbNotice("Quét QR", "Vui lòng đăng nhập để sử dụng tính năng Quét QR.")
+                                            }) {
+                                                VStack(spacing: 7) {
+                                                    MBIconScanQR()
+                                                        .frame(width: 24, height: 24)
+                                                    Text("Quét QR")
+                                                        .font(.system(size: 12, weight: .medium))
+                                                        .lineLimit(1)
+                                                        .minimumScaleFactor(0.85)
+                                                }
+                                                .foregroundColor(.white)
+                                                .frame(maxWidth: .infinity)
+                                            }
+
+                                            Button(action: {
+                                                triggerMbNotice("Xác thực D-OTP", "Chưa có yêu cầu xác thực giao dịch D-OTP.")
+                                            }) {
+                                                VStack(spacing: 7) {
+                                                    MBIconDOTP()
+                                                        .frame(width: 24, height: 24)
+                                                    Text("Xác thực D-OTP")
+                                                        .font(.system(size: 12, weight: .medium))
+                                                        .lineLimit(1)
+                                                        .minimumScaleFactor(0.85)
+                                                }
+                                                .foregroundColor(.white)
+                                                .frame(maxWidth: .infinity)
+                                            }
+
+                                            Button(action: {
+                                                withAnimation(.easeInOut(duration: 0.25)) {
+                                                    mbBgThemeIndex = (mbBgThemeIndex + 1) % 3
+                                                }
+                                            }) {
+                                                VStack(spacing: 7) {
+                                                    ZStack(alignment: .topTrailing) {
+                                                        MBIconChangeBg()
+                                                            .frame(width: 24, height: 24)
+                                                        Text("NEW")
+                                                            .font(.system(size: 7.5, weight: .black))
+                                                            .foregroundColor(.white)
+                                                            .padding(.horizontal, 4.5)
+                                                            .padding(.vertical, 1.5)
+                                                            .background(Color(red: 0.94, green: 0.16, blue: 0.28))
+                                                            .cornerRadius(4)
+                                                            .offset(x: 14, y: -7)
+                                                    }
+                                                    Text("Thay ảnh nền")
+                                                        .font(.system(size: 12, weight: .medium))
+                                                        .lineLimit(1)
+                                                        .minimumScaleFactor(0.85)
+                                                }
+                                                .foregroundColor(.white)
+                                                .frame(maxWidth: .infinity)
+                                            }
+                                        }
+                                        .padding(.horizontal, sidePad * 0.7)
+                                        .frame(maxWidth: 440)
+
+                                        // 2 mũi tên hướng lên nhấp nhô lên xuống mượt liên tục (thuần GPU)
+                                        Button(action: {
+                                            withAnimation(.easeInOut(duration: 0.35)) {
+                                                proxy.scrollTo("mb_bottom_section", anchor: .top)
+                                            }
+                                        }) {
+                                            MBBouncingChevronsView()
+                                        }
+                                    }
+                                    .padding(.bottom, bottomSafe)
+                                }
+                            }
+                            .frame(minHeight: fullPageHeight)
+
+                            // TRANG 2 (KÉO XUỐNG): Lưới 4 thẻ MB 3x HD + Gói hội viên 4 slide tự chạy + Thẻ QR + Footer
+                            VStack(spacing: 16) {
+                                HStack(alignment: .top, spacing: 14) {
+                                    // Cột trái: Trả góp 0% + Mua sắm & hoàn tiền
+                                    VStack(spacing: 14) {
+                                        Button(action: {
+                                            triggerMbNotice("Trả góp 0%", "Vui lòng đăng nhập để xem ưu đãi Trả góp 0%.")
+                                        }) {
+                                            Image("MBCardTraGop")
+                                                .resizable()
+                                                .scaledToFit()
+                                                .clipShape(RoundedRectangle(cornerRadius: 20))
+                                                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.18), lineWidth: 1))
+                                        }
+                                        .buttonStyle(PlainButtonStyle())
+
+                                        Button(action: {
+                                            triggerMbNotice("Mua sắm & hoàn tiền", "Vui lòng đăng nhập để nhận hoàn tiền khi mua sắm.")
+                                        }) {
+                                            Image("MBCardMuaSam")
+                                                .resizable()
+                                                .scaledToFit()
+                                                .clipShape(RoundedRectangle(cornerRadius: 20))
+                                                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.18), lineWidth: 1))
+                                        }
+                                        .buttonStyle(PlainButtonStyle())
+                                    }
+
+                                    // Cột phải: Khuyến mại hấp dẫn + Gói hội viên (ZStack 4 slide tự chạy, không lồng TabView)
+                                    VStack(spacing: 14) {
+                                        Button(action: {
+                                            triggerMbNotice("Khuyến mại hấp dẫn", "Vui lòng đăng nhập để khám phá kho ưu đãi MB.")
+                                        }) {
+                                            Image("MBCardKhuyenMai")
+                                                .resizable()
+                                                .scaledToFit()
+                                                .clipShape(RoundedRectangle(cornerRadius: 20))
+                                                .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.18), lineWidth: 1))
+                                        }
+                                        .buttonStyle(PlainButtonStyle())
+
+                                        MBMembershipCarouselView {
+                                            triggerMbNotice("Gói hội viên MB", "Vui lòng đăng nhập để đăng ký Gói hội viên.")
+                                        }
+                                    }
+                                }
+
+                                // Nút bánh răng nhỏ bên phải
+                                HStack {
+                                    Spacer()
+                                    Button(action: {
+                                        triggerMbNotice("Tiện ích nhanh", "Vui lòng đăng nhập để tùy chỉnh tiện ích màn hình.")
+                                    }) {
+                                        Image(systemName: "hexagon")
+                                            .font(.system(size: 16, weight: .medium))
+                                            .foregroundColor(.white.opacity(0.9))
+                                            .overlay(
+                                                Circle()
+                                                    .stroke(Color.white.opacity(0.9), lineWidth: 1.5)
+                                                    .frame(width: 6, height: 6)
+                                            )
+                                            .frame(width: 34, height: 34)
+                                            .background(Color.white.opacity(0.16))
+                                            .clipShape(Circle())
+                                    }
+                                }
+
+                                // Thẻ QR cá nhân (kính xanh bán trong suốt nhẹ 0ms, QR tĩnh từ cache)
+                                HStack(spacing: 14) {
+                                    if let qrImg = MBQRCodeCache.shared.qrImage(for: "MB|\(accountNumber)|\(mbDisplayNameUpperNoAccent)") {
+                                        Image(uiImage: qrImg)
+                                            .interpolation(.none)
+                                            .resizable()
+                                            .scaledToFit()
+                                            .frame(width: 102, height: 102)
+                                            .padding(6)
+                                            .background(Color.white)
+                                            .cornerRadius(10)
+                                    }
+
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text(mbDisplayNameUpperNoAccent)
+                                            .font(.system(size: 16, weight: .semibold))
+                                            .foregroundColor(.white)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.75)
+
+                                        Text(accountNumber)
+                                            .font(.system(size: 13, weight: .regular, design: .monospaced))
+                                            .foregroundColor(.white.opacity(0.65))
+
+                                        Spacer(minLength: 10)
+
+                                        HStack {
+                                            Spacer()
+                                            Button(action: {
+                                                triggerMbNotice("Chia sẻ VietQR", "Đã sao chép thông tin tài khoản \(mbDisplayNameUpperNoAccent) - \(accountNumber).")
+                                            }) {
+                                                Text("Chia sẻ")
+                                                    .font(.system(size: 13, weight: .medium))
+                                                    .foregroundColor(.white)
+                                                    .padding(.horizontal, 18)
+                                                    .padding(.vertical, 7)
+                                                    .overlay(
+                                                        Capsule().stroke(Color.white.opacity(0.75), lineWidth: 1)
+                                                    )
+                                            }
+                                        }
+                                    }
+                                    .frame(maxHeight: 114)
+                                }
+                                .padding(14)
+                                .background(
+                                    LinearGradient(
+                                        colors: [
+                                            Color(red: 0.18, green: 0.36, blue: 0.80).opacity(0.62),
+                                            Color(red: 0.10, green: 0.24, blue: 0.66).opacity(0.72)
+                                        ],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 18))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 18)
+                                        .stroke(Color.white.opacity(0.22), lineWidth: 1)
+                                )
+
+                                // Footer phiên bản + Facebook & Web
+                                VStack(spacing: 16) {
+                                    HStack(spacing: 24) {
+                                        Text("Phiên bản v28.5.99 (6)")
+                                        Text("Phiên bản mới nhất")
+                                    }
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.9))
+
+                                    HStack(spacing: 20) {
+                                        Button(action: {
+                                            triggerMbNotice("MB Bank Facebook", "Trang chính thức Ngân hàng TMCP Quân Đội (MB).")
+                                        }) {
+                                            Text("f")
+                                                .font(.system(size: 20, weight: .black))
+                                                .foregroundColor(.white)
+                                                .frame(width: 42, height: 42)
+                                                .background(Color.white.opacity(0.20))
+                                                .clipShape(Circle())
+                                        }
+
+                                        Button(action: {
+                                            triggerMbNotice("Website MB Bank", "https://www.mbbank.com.vn")
+                                        }) {
+                                            Image(systemName: "globe")
+                                                .font(.system(size: 18))
+                                                .foregroundColor(.white)
+                                                .frame(width: 42, height: 42)
+                                                .background(Color.white.opacity(0.20))
+                                                .clipShape(Circle())
+                                        }
+                                    }
+                                }
+                                .padding(.top, 10)
+                                .padding(.bottom, 30)
+                            }
+                            .id("mb_bottom_section")
+                            .padding(.horizontal, sidePad)
+                            .padding(.top, 24)
+                            .padding(.bottom, bottomSafe)
+                            .frame(maxWidth: 440)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .ignoresSafeArea(.container, edges: .bottom)
+                }
+            }
+        }
+        .alert(fakeMbAlertTitle, isPresented: $showFakeMbAlert) {
+            Button("Đóng", role: .cancel) {}
+        } message: {
+            Text(fakeMbAlertMessage)
+        }
+    }
+}
+
+/// Logo ngôi sao 10 nét đứt đỏ chuẩn MB Bank (rasterized GPU texture với drawingGroup)
+private struct MBStarVectorView: View {
+    private static let segments: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)] = [
+        (0.498, 0.253, 0.591, 0.125, 0.036, 0.043),
+        (0.152, 0.282, 0.244, 0.410, 0.042, 0.036),
+        (0.613, 0.271, 0.614, 0.443, 0.032, 0.044),
+        (0.298, 0.306, 0.463, 0.361, 0.033, 0.042),
+        (0.725, 0.449, 0.875, 0.494, 0.035, 0.043),
+        (0.233, 0.618, 0.337, 0.477, 0.034, 0.042),
+        (0.578, 0.615, 0.744, 0.561, 0.042, 0.033),
+        (0.407, 0.634, 0.509, 0.776, 0.042, 0.033),
+        (0.167, 0.751, 0.315, 0.701, 0.042, 0.036),
+        (0.612, 0.878, 0.613, 0.723, 0.041, 0.035),
+    ]
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width
+            let h = size.height
+            let red = Color(red: 0.96, green: 0.16, blue: 0.30)
+            for seg in Self.segments {
+                let x1 = seg.0 * w, y1 = seg.1 * h
+                let x2 = seg.2 * w, y2 = seg.3 * h
+                let r1 = seg.4 * w, r2 = seg.5 * w
+                let dx = x2 - x1, dy = y2 - y1
+                let len = max(0.001, hypot(dx, dy))
+                let px = -dy / len, py = dx / len
+
+                var poly = Path()
+                poly.move(to: CGPoint(x: x1 + px * r1, y: y1 + py * r1))
+                poly.addLine(to: CGPoint(x: x2 + px * r2, y: y2 + py * r2))
+                poly.addLine(to: CGPoint(x: x2 - px * r2, y: y2 - py * r2))
+                poly.addLine(to: CGPoint(x: x1 - px * r1, y: y1 - py * r1))
+                poly.closeSubpath()
+                ctx.fill(poly, with: .color(red))
+
+                ctx.fill(Path(ellipseIn: CGRect(x: x1 - r1, y: y1 - r1, width: r1 * 2, height: r1 * 2)), with: .color(red))
+                ctx.fill(Path(ellipseIn: CGRect(x: x2 - r2, y: y2 - r2, width: r2 * 2, height: r2 * 2)), with: .color(red))
+            }
+        }
+        .drawingGroup()
+    }
+}
+
+/// Cache mã QR tĩnh (1 CIContext duy nhất, không bao giờ khởi tạo lại trong SwiftUI body)
+private final class MBQRCodeCache {
+    static let shared = MBQRCodeCache()
+    private let context = CIContext(options: [.useSoftwareRenderer: false])
+    private var cache: [String: UIImage] = [:]
+
+    private init() {}
+
+    func qrImage(for text: String) -> UIImage? {
+        if let existing = cache[text] { return existing }
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        guard let cgimg = context.createCGImage(scaled, from: scaled.extent) else { return nil }
+        let img = UIImage(cgImage: cgimg)
+        if cache.count > 8 { cache.removeAll() }
+        cache[text] = img
+        return img
+    }
+}
+
+/// View con độc lập cho vầng sáng đáy (rasterize 1 lần với drawingGroup, animate thuần opacity trên GPU)
+private struct MBBottomGlowView: View {
+    let width: CGFloat
+    @State private var pulse = false
+
+    var body: some View {
+        Ellipse()
+            .fill(
+                RadialGradient(
+                    colors: [
+                        Color.white.opacity(0.32),
+                        Color(red: 0.45, green: 0.78, blue: 1.0).opacity(0.14),
+                        Color.clear
+                    ],
+                    center: .center,
+                    startRadius: 2,
+                    endRadius: width * 0.46
+                )
+            )
+            .frame(width: width * 0.96, height: 145)
+            .drawingGroup()
+            .opacity(pulse ? 1.0 : 0.35)
+            .offset(y: 44)
+            .allowsHitTesting(false)
+            .onAppear {
+                guard !pulse else { return }
+                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
+                    pulse = true
+                }
+            }
+    }
+}
+
+/// View con độc lập cho 2 mũi tên nhấp nhô dưới đáy (animate thuần GPU offset + opacity)
+private struct MBBouncingChevronsView: View {
+    @State private var bounce = false
+
+    var body: some View {
+        VStack(spacing: -5) {
+            Image(systemName: "chevron.up")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.white)
+                .opacity(bounce ? 0.95 : 0.45)
+            Image(systemName: "chevron.up")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.white)
+                .opacity(bounce ? 0.65 : 0.95)
+        }
+        .offset(y: bounce ? -4 : 3)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 24)
+        .onAppear {
+            guard !bounce else { return }
+            withAnimation(.easeInOut(duration: 1.05).repeatForever(autoreverses: true)) {
+                bounce = true
+            }
+        }
+    }
+}
+
+/// View con độc lập cho Gói hội viên 4 slide tự chạy (ZStack thuần GPU, bỏ TabView(.page) gây khựng cuộn)
+private struct MBMembershipCarouselView: View {
+    let onTap: () -> Void
+    @State private var slide: Int = 0
+    @State private var timerCancellable: AnyCancellable?
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<4, id: \.self) { idx in
+                Image("MBMember\(idx + 1)")
+                    .resizable()
+                    .scaledToFill()
+                    .opacity(slide == idx ? 1 : 0)
+            }
+        }
+        .aspectRatio(199.0 / 285.0, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.18), lineWidth: 1))
+        .contentShape(RoundedRectangle(cornerRadius: 20))
+        .onTapGesture { onTap() }
+        .onAppear {
+            timerCancellable?.cancel()
+            timerCancellable = Timer.publish(every: 2.5, on: .main, in: .common)
+                .autoconnect()
+                .sink { _ in
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        slide = (slide + 1) % 4
+                    }
+                }
+        }
+        .onDisappear {
+            timerCancellable?.cancel()
+            timerCancellable = nil
+        }
+    }
+}
+
+/// Icon Quét QR chuẩn MB Bank: 4 góc mảnh + 1 vạch ngang quét ở giữa
+private struct MBIconScanQR: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width, h = size.height
+            let pad: CGFloat = 2.0
+            let corner: CGFloat = w * 0.28
+            let stroke = StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round)
+            let col = Color.white
+
+            var p = Path()
+            p.move(to: CGPoint(x: pad, y: pad + corner))
+            p.addLine(to: CGPoint(x: pad, y: pad))
+            p.addLine(to: CGPoint(x: pad + corner, y: pad))
+            p.move(to: CGPoint(x: w - pad - corner, y: pad))
+            p.addLine(to: CGPoint(x: w - pad, y: pad))
+            p.addLine(to: CGPoint(x: w - pad, y: pad + corner))
+            p.move(to: CGPoint(x: pad, y: h - pad - corner))
+            p.addLine(to: CGPoint(x: pad, y: h - pad))
+            p.addLine(to: CGPoint(x: pad + corner, y: h - pad))
+            p.move(to: CGPoint(x: w - pad - corner, y: h - pad))
+            p.addLine(to: CGPoint(x: w - pad, y: h - pad))
+            p.addLine(to: CGPoint(x: w - pad, y: h - pad - corner))
+            p.move(to: CGPoint(x: pad + 1.5, y: h * 0.5))
+            p.addLine(to: CGPoint(x: w - pad - 1.5, y: h * 0.5))
+
+            ctx.stroke(p, with: .color(col), style: stroke)
+        }
+        .drawingGroup()
+    }
+}
+
+/// Icon Xác thực D-OTP chuẩn MB Bank: ổ khóa nét mảnh + khung 3 chấm OTP ở góc dưới phải
+private struct MBIconDOTP: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width, h = size.height
+            let stroke = StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
+            let col = Color.white
+
+            var shackle = Path()
+            shackle.addArc(center: CGPoint(x: w * 0.44, y: h * 0.34), radius: w * 0.19, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
+            shackle.move(to: CGPoint(x: w * 0.25, y: h * 0.34))
+            shackle.addLine(to: CGPoint(x: w * 0.25, y: h * 0.46))
+            shackle.move(to: CGPoint(x: w * 0.63, y: h * 0.34))
+            shackle.addLine(to: CGPoint(x: w * 0.63, y: h * 0.46))
+            ctx.stroke(shackle, with: .color(col), style: stroke)
+
+            var bodyPath = Path()
+            bodyPath.move(to: CGPoint(x: w * 0.40, y: h * 0.86))
+            bodyPath.addLine(to: CGPoint(x: w * 0.20, y: h * 0.86))
+            bodyPath.addQuadCurve(to: CGPoint(x: w * 0.12, y: h * 0.78), control: CGPoint(x: w * 0.12, y: h * 0.86))
+            bodyPath.addLine(to: CGPoint(x: w * 0.12, y: h * 0.54))
+            bodyPath.addQuadCurve(to: CGPoint(x: w * 0.20, y: h * 0.46), control: CGPoint(x: w * 0.12, y: h * 0.46))
+            bodyPath.addLine(to: CGPoint(x: w * 0.68, y: h * 0.46))
+            bodyPath.addQuadCurve(to: CGPoint(x: w * 0.76, y: h * 0.54), control: CGPoint(x: w * 0.76, y: h * 0.46))
+            bodyPath.addLine(to: CGPoint(x: w * 0.76, y: h * 0.60))
+            ctx.stroke(bodyPath, with: .color(col), style: stroke)
+
+            let pillRect = CGRect(x: w * 0.44, y: h * 0.64, width: w * 0.48, height: h * 0.24)
+            ctx.stroke(Path(roundedRect: pillRect, cornerRadius: h * 0.12), with: .color(col), style: StrokeStyle(lineWidth: 1.4))
+            for i in 0..<3 {
+                let cx = pillRect.minX + pillRect.width * (0.26 + CGFloat(i) * 0.24)
+                let cy = pillRect.midY
+                ctx.fill(Path(ellipseIn: CGRect(x: cx - 1.1, y: cy - 1.1, width: 2.2, height: 2.2)), with: .color(col))
+            }
+        }
+        .drawingGroup()
+    }
+}
+
+/// Icon Thay ảnh nền chuẩn MB Bank: khung ảnh núi/mặt trời nét mảnh + mũi tên xoay vòng góc dưới phải
+private struct MBIconChangeBg: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width, h = size.height
+            let stroke = StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
+            let col = Color.white
+
+            var frame = Path()
+            frame.move(to: CGPoint(x: w * 0.48, y: h * 0.84))
+            frame.addLine(to: CGPoint(x: w * 0.16, y: h * 0.84))
+            frame.addQuadCurve(to: CGPoint(x: w * 0.08, y: h * 0.76), control: CGPoint(x: w * 0.08, y: h * 0.84))
+            frame.addLine(to: CGPoint(x: w * 0.08, y: h * 0.22))
+            frame.addQuadCurve(to: CGPoint(x: w * 0.16, y: h * 0.14), control: CGPoint(x: w * 0.08, y: h * 0.14))
+            frame.addLine(to: CGPoint(x: w * 0.74, y: h * 0.14))
+            frame.addQuadCurve(to: CGPoint(x: w * 0.82, y: h * 0.22), control: CGPoint(x: w * 0.82, y: h * 0.14))
+            frame.addLine(to: CGPoint(x: w * 0.82, y: h * 0.48))
+            ctx.stroke(frame, with: .color(col), style: stroke)
+
+            var mtn = Path()
+            mtn.move(to: CGPoint(x: w * 0.12, y: h * 0.68))
+            mtn.addLine(to: CGPoint(x: w * 0.34, y: h * 0.46))
+            mtn.addLine(to: CGPoint(x: w * 0.54, y: h * 0.64))
+            ctx.stroke(mtn, with: .color(col), style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+
+            ctx.fill(Path(ellipseIn: CGRect(x: w * 0.54, y: h * 0.28, width: 3.2, height: 3.2)), with: .color(col))
+
+            var arc1 = Path()
+            arc1.addArc(center: CGPoint(x: w * 0.74, y: h * 0.74), radius: w * 0.16, startAngle: .degrees(200), endAngle: .degrees(345), clockwise: false)
+            ctx.stroke(arc1, with: .color(col), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+
+            var arc2 = Path()
+            arc2.addArc(center: CGPoint(x: w * 0.74, y: h * 0.74), radius: w * 0.16, startAngle: .degrees(20), endAngle: .degrees(165), clockwise: false)
+            ctx.stroke(arc2, with: .color(col), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+        }
+        .drawingGroup()
     }
 }
