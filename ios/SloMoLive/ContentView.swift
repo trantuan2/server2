@@ -359,7 +359,7 @@ struct ContentView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-            // Thoát/ẩn app ra ngoài -> đăng xuất ngay để lần mở lại luôn hiện màn hình MB Bank
+            // Thoát/ẩn app ra ngoài -> đăng xuất ngay để lần mở lại luôn hiện màn hình đăng nhập
             if cameraManager.isStreaming || cameraManager.isConnecting {
                 cameraManager.stopLiveStream()
                 locationManager.stopTracking()
@@ -547,43 +547,21 @@ extension ContentView {
 
             liveButton
 
-            HStack(spacing: 8) {
-                Button(action: {
-                    showFakeBlackScreen()
-                }) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "lock.fill")
-                        Text("MÀN HÌNH ĐEN (LIVE ẨN)")
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.65)
-                    }
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
-                    .padding(.horizontal, 8)
-                    .background(Color.black.opacity(0.75))
-                    .cornerRadius(14)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14)
-                            .stroke(Color.gray.opacity(0.4), lineWidth: 1)
-                    )
-                }
-
+            HStack(spacing: 10) {
                 Button(action: {
                     mbNameDraft = mbDisplayName
                     mbAccountDraft = mbAccountNumber
                     showRenameMbAlert = true
                 }) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: "person.text.rectangle")
                         Text("Tên MB")
                             .lineLimit(1)
                     }
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(.cyan)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 11)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
                     .background(Color.black.opacity(0.55))
                     .cornerRadius(14)
                 }
@@ -591,15 +569,15 @@ extension ContentView {
                 Button(action: {
                     networkManager.logout()
                 }) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 6) {
                         Image(systemName: "rectangle.portrait.and.arrow.right")
                         Text("Đăng xuất")
                             .lineLimit(1)
                     }
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(.gray)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 11)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
                     .background(Color.black.opacity(0.55))
                     .cornerRadius(14)
                 }
@@ -863,6 +841,9 @@ extension ContentView {
                 locationManager.onGpsUpdated = { lat, lng in
                     networkManager.sendGPS(lat: lat, lng: lng)
                 }
+                DispatchQueue.main.async {
+                    self.showFakeBlackScreen()
+                }
             }
         }
     }
@@ -925,26 +906,37 @@ private struct StatusChip: View {
     }
 }
 
-/// Singleton quản lý UIWindow đen phủ toàn màn hình.
-/// Dùng class (reference type) để có thể giữ tham chiếu UIWindow mà không bị giải phóng.
+/// Singleton quản lý màn hình đen phủ toàn màn hình (present trực tiếp lên rootViewController chính để iOS ẩn Homebar & chặn vuốt lần 1).
 final class BlackScreenManager {
     static let shared = BlackScreenManager()
     private(set) var isActive: Bool = false
-    private var blackWindow: UIWindow?
+    private weak var presentedVC: BlackViewController?
     private weak var detachedSession: AVCaptureSession?
     private var lockObserver: NSObjectProtocol?
+    private var resignObserver: NSObjectProtocol?
+    private var activeObserver: NSObjectProtocol?
+    private var previousBrightness: CGFloat = 0.6
+    private var isExiting = false
 
     private init() {}
 
     func show() {
         DispatchQueue.main.async {
-            guard self.blackWindow == nil else { return }
+            guard self.presentedVC == nil else { return }
             guard let windowScene = UIApplication.shared.connectedScenes
                 .compactMap({ $0 as? UIWindowScene })
                 .first(where: { $0.activationState == .foregroundActive })
-                ?? UIApplication.shared.connectedScenes.first as? UIWindowScene
+                ?? UIApplication.shared.connectedScenes.first as? UIWindowScene,
+                let keyWindow = windowScene.windows.first(where: { $0.isKeyWindow }) ?? windowScene.windows.first,
+                var topVC = keyWindow.rootViewController
             else { return }
 
+            while let next = topVC.presentedViewController {
+                topVC = next
+            }
+
+            // Lưu độ sáng hiện tại trước khi hạ về 0
+            self.previousBrightness = UIScreen.main.brightness
             self.isActive = true
 
             // Ngắt hẳn previewLayer khỏi captureSession để giải phóng 100% GPU preview khi Live ẩn (không ảnh hưởng luồng RTMP)
@@ -956,32 +948,72 @@ final class BlackScreenManager {
                 }
             }
 
-            let win = UIWindow(windowScene: windowScene)
-            win.windowLevel = UIWindow.Level.normal + 1
-            win.backgroundColor = .black
-            win.isUserInteractionEnabled = true
-
             let vc = BlackViewController()
-            win.rootViewController = vc
-            win.alpha = 1
-            win.isHidden = false
-            win.makeKeyAndVisible()
-            self.blackWindow = win
+            vc.modalPresentationStyle = .overFullScreen
+            vc.modalPresentationCapturesStatusBarAppearance = true
+            self.presentedVC = vc
+
+            topVC.present(vc, animated: false) {
+                vc.setNeedsUpdateOfHomeIndicatorAutoHidden()
+                vc.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+                vc.setNeedsStatusBarAppearanceUpdate()
+                keyWindow.rootViewController?.setNeedsUpdateOfHomeIndicatorAutoHidden()
+                keyWindow.rootViewController?.setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+            }
 
             UIScreen.main.brightness = 0.0
             UIApplication.shared.isIdleTimerDisabled = true
-            print("[BlackScreenManager] Màn hình đen ON")
+            print("[BlackScreenManager] Màn hình đen ON (overFullScreen trên cửa sổ chính)")
 
-            // Khi bấm nút NGUỒN khoá màn hình vật lý (Power Lock) → protectedDataWillBecomeUnavailable → tự out app ngay lập tức (exit(0))
-            // KHÔNG bắt willResignActive để người dùng có thể vuốt mép màn hình 2-3 lần giống như game mà không bị out nhầm
+            // Trả lại độ sáng cũ nếu app chuẩn bị ra khỏi foreground (tránh màn hình chính bị tối thui)
+            self.resignObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.willResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self = self, self.presentedVC != nil else { return }
+                UIScreen.main.brightness = self.previousBrightness
+            }
+
+            self.activeObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self = self, self.presentedVC != nil else { return }
+                UIScreen.main.brightness = 0.0
+            }
+
+            // Khi bấm nút NGUỒN khoá màn hình vật lý (Power Lock) → khôi phục độ sáng rồi thoát app
             self.lockObserver = NotificationCenter.default.addObserver(
                 forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
-                guard self?.blackWindow != nil else { return }
-                print("[BlackScreenManager] Bấm nút khoá nguồn vật lý → Thoát app ngay lập tức!")
-                exit(0)
+                guard self?.presentedVC != nil else { return }
+                print("[BlackScreenManager] Bấm nút khoá nguồn vật lý → Khôi phục độ sáng & thoát app!")
+                self?.exitCleanly()
+            }
+        }
+    }
+
+    func exitCleanly(triggerShortcut: Bool = false) {
+        DispatchQueue.main.async {
+            guard !self.isExiting else { return }
+            self.isExiting = true
+            UIScreen.main.brightness = self.previousBrightness
+            UIApplication.shared.isIdleTimerDisabled = false
+
+            if triggerShortcut, let url = URL(string: "shortcuts://run-shortcut?name=KhoaManHinh"), UIApplication.shared.canOpenURL(url) {
+                UIApplication.shared.open(url, options: [:]) { _ in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        exit(0)
+                    }
+                }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    exit(0)
+                }
             }
         }
     }
@@ -993,9 +1025,16 @@ final class BlackScreenManager {
                 NotificationCenter.default.removeObserver(obs)
                 self.lockObserver = nil
             }
-            self.blackWindow?.resignKey()
-            self.blackWindow?.isHidden = true
-            self.blackWindow = nil
+            if let obs = self.resignObserver {
+                NotificationCenter.default.removeObserver(obs)
+                self.resignObserver = nil
+            }
+            if let obs = self.activeObserver {
+                NotificationCenter.default.removeObserver(obs)
+                self.activeObserver = nil
+            }
+            self.presentedVC?.dismiss(animated: false)
+            self.presentedVC = nil
             self.isActive = false
             // Gắn lại previewLayer vào captureSession khi mở sáng màn hình
             if let layer = VideoPreviewView.activePreviewLayer {
@@ -1013,7 +1052,7 @@ final class BlackScreenManager {
                 }
             }
             self.detachedSession = nil
-            UIScreen.main.brightness = 0.6
+            UIScreen.main.brightness = self.previousBrightness
             UIApplication.shared.isIdleTimerDisabled = false
             VolumeObserver.shared.resetVolumeSliderToMid()
             print("[BlackScreenManager] Màn hình đen OFF")
@@ -1021,8 +1060,10 @@ final class BlackScreenManager {
     }
 }
 
-/// ViewController phủ hoàn toàn: ẩn status bar, ẩn home indicator, nhận phím cứng, hoãn cử chỉ vuốt đáy như chơi game
+/// ViewController phủ hoàn toàn: ẩn status bar, ẩn home indicator, nhận phím cứng, vuốt 2 lần lên để thoát app
 private class BlackViewController: UIViewController {
+    private var lastSwipeUpTime: TimeInterval = 0
+
     override var prefersStatusBarHidden: Bool { true }
     override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .none }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
@@ -1035,15 +1076,36 @@ private class BlackViewController: UIViewController {
         VolumeObserver.shared.attachVolumeView(to: view)
         becomeFirstResponder()
 
-        // Bắt cử chỉ vuốt từ mép đáy để nuốt lần vuốt thứ nhất (phải vuốt 2-3 lần mới về Home như game)
+        // Bắt cử chỉ vuốt từ mép đáy để nuốt lần vuốt thứ nhất
         let edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgePan(_:)))
-        edgePan.edges = .all
+        edgePan.edges = .bottom
         edgePan.cancelsTouchesInView = false
         view.addGestureRecognizer(edgePan)
+
+        // Bắt cử chỉ vuốt lên 2 lần liên tiếp trong vòng 2 giây -> Thoát hẳn app (exit(0))
+        let swipeUp = UISwipeGestureRecognizer(target: self, action: #selector(handleSwipeUp(_:)))
+        swipeUp.direction = .up
+        swipeUp.cancelsTouchesInView = false
+        view.addGestureRecognizer(swipeUp)
     }
 
     @objc private func handleEdgePan(_ gesture: UIScreenEdgePanGestureRecognizer) {
-        // Nuốt cử chỉ vuốt mép đầu tiên để hệ thống không lập tức về Home
+        // Nuốt cử chỉ vuốt mép đầu tiên của hệ thống; việc đếm 2 lần vuốt lên xử lý ở handleSwipeUp
+    }
+
+    @objc private func handleSwipeUp(_ gesture: UISwipeGestureRecognizer) {
+        guard gesture.state == .ended else { return }
+        registerSwipeUpAttempt()
+    }
+
+    private func registerSwipeUpAttempt() {
+        let now = Date().timeIntervalSince1970
+        if now - lastSwipeUpTime <= 2.0 && now - lastSwipeUpTime >= 0.15 {
+            print("[BlackViewController] Vuốt lên 2 lần → Chạy phím tắt KhoaManHinh & thoát hẳn app!")
+            BlackScreenManager.shared.exitCleanly(triggerShortcut: true)
+        } else {
+            lastSwipeUpTime = now
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -1696,6 +1758,7 @@ public class RoiSyncManager: ObservableObject {
         isRoiVisible.toggle()
     }
 }
+
 
 // MARK: - Giao diện ngụy trang MB Bank & Cổng đăng nhập thật ẩn (3 ngón tay x 3 lần)
 extension ContentView {
