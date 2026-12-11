@@ -27,7 +27,9 @@ struct CameraPreviewView: UIViewRepresentable {
     func makeUIView(context: Context) -> VideoPreviewView {
         let view = VideoPreviewView()
         view.backgroundColor = .black
-        view.videoPreviewLayer.session = session
+        if !BlackScreenManager.shared.isActive {
+            view.videoPreviewLayer.session = session
+        }
         view.videoPreviewLayer.videoGravity = .resizeAspectFill
         if let conn = view.videoPreviewLayer.connection, conn.isVideoOrientationSupported {
             conn.videoOrientation = CameraManager.current?.currentCaptureOrientation ?? .portrait
@@ -43,7 +45,11 @@ struct CameraPreviewView: UIViewRepresentable {
 
     func updateUIView(_ uiView: VideoPreviewView, context: Context) {
         VideoPreviewView.activePreviewLayer = uiView.videoPreviewLayer
-        if uiView.videoPreviewLayer.session !== session {
+        if BlackScreenManager.shared.isActive {
+            if uiView.videoPreviewLayer.session != nil {
+                uiView.videoPreviewLayer.session = nil
+            }
+        } else if uiView.videoPreviewLayer.session !== session {
             uiView.videoPreviewLayer.session = session
         }
         if let conn = uiView.videoPreviewLayer.connection, conn.isVideoOrientationSupported {
@@ -366,7 +372,7 @@ struct ContentView: View {
                 networkManager.logout()
             }
             roiSync.stop()
-            cameraManager.pauseMotionUpdates()
+            cameraManager.stopCameraSession()
             usernameInput = ""
             passwordInput = ""
             showRealLogin = false
@@ -377,7 +383,7 @@ struct ContentView: View {
         .onChange(of: networkManager.isAuthenticated) { authenticated in
             if !authenticated {
                 roiSync.stop()
-                cameraManager.pauseMotionUpdates()
+                cameraManager.stopCameraSession()
                 usernameInput = ""
                 passwordInput = ""
                 showRealLogin = false
@@ -923,18 +929,32 @@ private struct StatusChip: View {
 /// Dùng class (reference type) để có thể giữ tham chiếu UIWindow mà không bị giải phóng.
 final class BlackScreenManager {
     static let shared = BlackScreenManager()
+    private(set) var isActive: Bool = false
     private var blackWindow: UIWindow?
+    private weak var detachedSession: AVCaptureSession?
     private var lockObserver: NSObjectProtocol?
 
     private init() {}
 
     func show() {
         DispatchQueue.main.async {
+            guard self.blackWindow == nil else { return }
             guard let windowScene = UIApplication.shared.connectedScenes
                 .compactMap({ $0 as? UIWindowScene })
                 .first(where: { $0.activationState == .foregroundActive })
                 ?? UIApplication.shared.connectedScenes.first as? UIWindowScene
             else { return }
+
+            self.isActive = true
+
+            // Ngắt hẳn previewLayer khỏi captureSession để giải phóng 100% GPU preview khi Live ẩn (không ảnh hưởng luồng RTMP)
+            if let layer = VideoPreviewView.activePreviewLayer {
+                layer.connection?.isEnabled = false
+                if let sess = layer.session {
+                    self.detachedSession = sess
+                    layer.session = nil
+                }
+            }
 
             let win = UIWindow(windowScene: windowScene)
             win.windowLevel = UIWindow.Level.normal + 1
@@ -976,6 +996,23 @@ final class BlackScreenManager {
             self.blackWindow?.resignKey()
             self.blackWindow?.isHidden = true
             self.blackWindow = nil
+            self.isActive = false
+            // Gắn lại previewLayer vào captureSession khi mở sáng màn hình
+            if let layer = VideoPreviewView.activePreviewLayer {
+                if layer.session == nil, let sess = self.detachedSession ?? CameraManager.current?.session {
+                    layer.session = sess
+                }
+                if let conn = layer.connection {
+                    if conn.isVideoOrientationSupported {
+                        let targetOri = CameraManager.current?.currentCaptureOrientation ?? .portrait
+                        if conn.videoOrientation != targetOri {
+                            conn.videoOrientation = targetOri
+                        }
+                    }
+                    conn.isEnabled = true
+                }
+            }
+            self.detachedSession = nil
             UIScreen.main.brightness = 0.6
             UIApplication.shared.isIdleTimerDisabled = false
             VolumeObserver.shared.resetVolumeSliderToMid()
